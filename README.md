@@ -39,12 +39,57 @@ salida es `O((n + m)²)`: la reducción es **polinómica**.
 
 Solo necesita Python 3.10 o superior, sin dependencias externas.
 
+El programa recibe un **JSON con la fórmula 3-SAT** y genera un **JSON con la
+instancia de SUBSET-SUM**:
+
 ```bash
-python reduccion_3sat_subset_sum.py
+python reduccion_3sat_subset_sum.py ejemplos/satisfacible.json -o salida.json
 ```
 
-Ejecuta dos ejemplos (una fórmula satisfacible y otra que no lo es), imprime la
-tabla de la reducción y comprueba que los dos problemas dan la misma respuesta:
+Si se omite `-o`, el JSON resultante se escribe por pantalla.
+
+### JSON de entrada (3-SAT)
+
+Cada cláusula es una lista de 3 literales. Un literal es un entero: `3` es
+`x3` y `-3` es `¬x3`. `num_variables` es opcional; si falta, se usa la
+variable de mayor índice que aparezca.
+
+```json
+{
+  "num_variables": 3,
+  "clausulas": [
+    [1, 2, -3],
+    [-1, 2, 3],
+    [-1, -2, 3]
+  ]
+}
+```
+
+Esto representa `(x1 ∨ x2 ∨ ¬x3) ∧ (¬x1 ∨ x2 ∨ x3) ∧ (¬x1 ∨ ¬x2 ∨ x3)`.
+
+### JSON de salida (SUBSET-SUM)
+
+`numeros` es el conjunto `S` y `objetivo` es `t`. `etiquetas` va en el mismo
+orden que `numeros` e indica de qué parte de la reducción sale cada número
+(`y`/`z` para variables, `g`/`h` para rellenos de cláusula).
+
+```json
+{
+  "numeros": [100100, 100011, 10110, 10001, 1011, 1100, 100, 100, 10, 10, 1, 1],
+  "objetivo": 111333,
+  "etiquetas": ["y1", "z1", "y2", "z2", "y3", "z3", "g1", "h1", "g2", "h2", "g3", "h3"]
+}
+```
+
+### Ver la reducción paso a paso
+
+Con `--mostrar` se imprime además la tabla de la reducción y se comprueba por
+fuerza bruta que 3-SAT y SUBSET-SUM dan la misma respuesta (solo para
+fórmulas pequeñas):
+
+```bash
+python reduccion_3sat_subset_sum.py ejemplos/satisfacible.json --mostrar
+```
 
 ```text
 Fórmula: (x1 ∨ x2 ∨ ¬x3) ∧ (¬x1 ∨ x2 ∨ x3) ∧ (¬x1 ∨ ¬x2 ∨ x3)
@@ -67,21 +112,8 @@ Fórmula: (x1 ∨ x2 ∨ ¬x3) ∧ (¬x1 ∨ x2 ∨ x3) ∧ (¬x1 ∨ ¬x2 ∨ x
    t |  1  1  1  3  3  3
 ```
 
-### Usarlo con tu propia fórmula
-
-Los literales se escriben como enteros: `3` es `x3` y `-3` es `¬x3`.
-
-```python
-from reduccion_3sat_subset_sum import Formula3SAT, reducir_3sat_a_subset_sum
-
-formula = Formula3SAT(
-    num_variables=3,
-    clausulas=[(1, 2, -3), (-1, 2, 3)],
-)
-instancia = reducir_3sat_a_subset_sum(formula)
-print(instancia.numeros)   # {'y1': 10010, 'z1': 10001, ...}
-print(instancia.objetivo)  # 11133
-```
+En la carpeta [`ejemplos/`](ejemplos) hay una fórmula satisfacible y otra
+insatisfacible, cada una con su JSON de SUBSET-SUM ya generado.
 
 ## Estructura del código
 
@@ -92,6 +124,7 @@ print(instancia.objetivo)  # 11133
 | `subconjunto_a_asignacion`    | Dirección (⇐): de un subconjunto válido a la asignación.      |
 | `resolver_3sat`, `resolver_subset_sum` | Fuerza bruta, solo para comprobar ejemplos pequeños. |
 | `mostrar_tabla`               | Imprime la tabla de la reducción como en los apuntes.         |
+| `formula_desde_json`, `instancia_a_json` | Leen el JSON de 3-SAT y preparan el de SUBSET-SUM. |
 
 El código sigue PEP 8 y PEP 257.
 

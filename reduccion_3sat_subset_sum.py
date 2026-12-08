@@ -39,6 +39,10 @@ Construimos números en base 10 con n + m dígitos. Cada dígito es una
   menor que 10, así que en base 10 nunca hay acarreos y cada columna se
   puede analizar por separado.
 
+Uso
+---
+    python reduccion_3sat_subset_sum.py entrada.json -o salida.json
+
 Coste
 -----
 Se generan 2n + 2m números de n + m dígitos cada uno, así que el tamaño de
@@ -47,8 +51,13 @@ la salida es O((n + m)^2): la reducción es polinómica.
 
 from __future__ import annotations
 
+import argparse
+import json
+import sys
+from contextlib import redirect_stdout
 from dataclasses import dataclass
 from itertools import combinations, product
+from pathlib import Path
 
 # Un literal se representa con un entero distinto de cero (estilo DIMACS):
 #   3  -> x3        -3 -> ¬x3
@@ -315,26 +324,95 @@ def demostrar(formula: Formula3SAT) -> None:
     print("\nAmbos problemas dan la misma respuesta. ✓")
 
 
-def main() -> None:
-    """Ejecuta dos ejemplos: uno satisfacible y otro que no lo es."""
-    print("=" * 60)
-    print("Ejemplo 1: fórmula satisfacible")
-    print("=" * 60)
-    # (x1 ∨ x2 ∨ ¬x3) ∧ (¬x1 ∨ x2 ∨ x3) ∧ (¬x1 ∨ ¬x2 ∨ x3)
-    demostrar(Formula3SAT(
-        num_variables=3,
-        clausulas=[(1, 2, -3), (-1, 2, 3), (-1, -2, 3)],
-    ))
+# ---------------------------------------------------------------------------
+# Entrada y salida en JSON
+# ---------------------------------------------------------------------------
 
-    print()
-    print("=" * 60)
-    print("Ejemplo 2: fórmula NO satisfacible")
-    print("=" * 60)
-    # (x1 ∨ x1 ∨ x1) ∧ (¬x1 ∨ ¬x1 ∨ ¬x1)  ->  x1 y ¬x1 a la vez
-    demostrar(Formula3SAT(
-        num_variables=1,
-        clausulas=[(1, 1, 1), (-1, -1, -1)],
-    ))
+def formula_desde_json(datos: dict) -> Formula3SAT:
+    """Construye una fórmula a partir del JSON de entrada.
+
+    Formato esperado (``num_variables`` es opcional; si falta se toma la
+    variable de mayor índice que aparezca)::
+
+        {
+          "num_variables": 3,
+          "clausulas": [[1, 2, -3], [-1, 2, 3]]
+        }
+    """
+    if "clausulas" not in datos:
+        raise ValueError('El JSON de entrada necesita la clave "clausulas"')
+
+    clausulas = []
+    for clausula in datos["clausulas"]:
+        if not all(isinstance(lit, int) for lit in clausula):
+            raise ValueError(f"Los literales deben ser enteros: {clausula}")
+        clausulas.append(tuple(clausula))
+
+    variable_mayor = max((abs(lit) for c in clausulas for lit in c), default=0)
+    num_variables = datos.get("num_variables", variable_mayor)
+    return Formula3SAT(num_variables=num_variables, clausulas=clausulas)
+
+
+def instancia_a_json(instancia: InstanciaSubsetSum) -> dict:
+    """Convierte la instancia de SUBSET-SUM en un diccionario para el JSON.
+
+    ``numeros`` y ``etiquetas`` van en el mismo orden: la etiqueta i-ésima
+    indica de qué parte de la reducción sale el número i-ésimo.
+    """
+    return {
+        "numeros": list(instancia.numeros.values()),
+        "objetivo": instancia.objetivo,
+        "etiquetas": list(instancia.numeros.keys()),
+    }
+
+
+def leer_argumentos() -> argparse.Namespace:
+    """Define y lee los argumentos de la línea de comandos."""
+    parser = argparse.ArgumentParser(
+        description="Reduce una fórmula 3-SAT (JSON) a una instancia "
+                    "de SUBSET-SUM (JSON).")
+    parser.add_argument(
+        "entrada", type=Path,
+        help="fichero JSON con la fórmula 3-SAT")
+    parser.add_argument(
+        "-o", "--salida", type=Path,
+        help="fichero JSON donde guardar SUBSET-SUM "
+             "(si se omite, se escribe por pantalla)")
+    parser.add_argument(
+        "--mostrar", action="store_true",
+        help="muestra la tabla de la reducción y comprueba por fuerza "
+             "bruta que ambos problemas coinciden (solo fórmulas pequeñas)")
+    return parser.parse_args()
+
+
+def main() -> None:
+    """Lee el JSON de 3-SAT, aplica la reducción y escribe el de SUBSET-SUM."""
+    argumentos = leer_argumentos()
+
+    # 1. Leer la fórmula 3-SAT (JSONDecodeError es un tipo de ValueError).
+    try:
+        datos = json.loads(argumentos.entrada.read_text(encoding="utf-8"))
+        formula = formula_desde_json(datos)
+    except (OSError, ValueError) as error:
+        sys.exit(f"Error al leer {argumentos.entrada}: {error}")
+
+    # 2. Aplicar la reducción.
+    instancia = reducir_3sat_a_subset_sum(formula)
+
+    # 3. Escribir la instancia de SUBSET-SUM.
+    texto_json = json.dumps(instancia_a_json(instancia), indent=2)
+    if argumentos.salida is None:
+        print(texto_json)
+    else:
+        argumentos.salida.write_text(texto_json + "\n", encoding="utf-8")
+        print(f"SUBSET-SUM guardado en {argumentos.salida}", file=sys.stderr)
+
+    # Opcional: explicación paso a paso. Va por la salida de errores para
+    # no mezclarse con el JSON cuando este se escribe por pantalla.
+    if argumentos.mostrar:
+        with redirect_stdout(sys.stderr):
+            print()
+            demostrar(formula)
 
 
 if __name__ == "__main__":
