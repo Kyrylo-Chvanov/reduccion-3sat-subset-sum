@@ -1,9 +1,7 @@
 # Reducción polinómica de 3-SAT a SUBSET-SUM
 
 Implementación en Python de la reducción clásica (Sipser) de **3-SAT** a
-**SUBSET-SUM**. Muestra que SUBSET-SUM es NP-completo. El código busca ser lo
-más fácil de leer posible: cada paso de la reducción está comentado y las dos
-direcciones de la demostración están escritas como funciones.
+**SUBSET-SUM**. Muestra que SUBSET-SUM es NP-completo. 
 
 ## Los problemas
 
