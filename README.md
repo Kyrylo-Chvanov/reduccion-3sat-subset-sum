@@ -35,7 +35,13 @@ salida es `O((n + m)²)`: la reducción es **polinómica**.
 
 ## Uso
 
-Solo necesita Python 3.10 o superior, sin dependencias externas.
+Necesita Python 3.10 o superior. Las dependencias (solo
+[pydantic](https://docs.pydantic.dev/), que valida el JSON) están en
+`requirements.txt`:
+
+```bash
+pip install -r requirements.txt
+```
 
 El programa recibe un **JSON con la fórmula 3-SAT** y genera un **JSON con la
 instancia de SUBSET-SUM**:
@@ -51,6 +57,10 @@ Si se omite `-o`, el JSON resultante se escribe por pantalla.
 Cada cláusula es una lista de 3 literales. Un literal es un entero: `3` es
 `x3` y `-3` es `¬x3`. `num_variables` es opcional; si falta, se usa la
 variable de mayor índice que aparezca.
+
+La entrada se valida con pydantic: si una cláusula no tiene 3 literales, un
+literal no es un entero, vale 0 o se sale de rango, o hay claves
+desconocidas, el programa lo indica y termina sin generar nada.
 
 ```json
 {
@@ -122,7 +132,7 @@ insatisfacible, cada una con su JSON de SUBSET-SUM ya generado.
 | `subconjunto_a_asignacion`    | Dirección (⇐): de un subconjunto válido a la asignación.      |
 | `resolver_3sat`, `resolver_subset_sum` | Fuerza bruta, solo para comprobar ejemplos pequeños. |
 | `mostrar_tabla`               | Imprime la tabla de la reducción como en los apuntes.         |
-| `formula_desde_json`, `instancia_a_json` | Leen el JSON de 3-SAT y preparan el de SUBSET-SUM. |
+| `Formula3SAT`, `InstanciaSubsetSum` | Modelos de pydantic: validan el JSON de entrada y generan el de salida. |
 
 El código sigue PEP 8 y PEP 257.
 

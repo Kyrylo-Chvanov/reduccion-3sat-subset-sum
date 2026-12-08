@@ -52,12 +52,12 @@ la salida es O((n + m)^2): la reducción es polinómica.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from contextlib import redirect_stdout
-from dataclasses import dataclass
 from itertools import combinations, product
 from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, model_validator
 
 # Un literal se representa con un entero distinto de cero (estilo DIMACS):
 #   3  -> x3        -3 -> ¬x3
@@ -73,22 +73,38 @@ OBJETIVO_COLUMNA_CLAUSULA = 3
 # Estructuras de datos
 # ---------------------------------------------------------------------------
 
-@dataclass
-class Formula3SAT:
-    """Fórmula 3-CNF con variables numeradas de 1 a ``num_variables``."""
+class Formula3SAT(BaseModel):
+    """Fórmula 3-CNF con variables numeradas de 1 a ``num_variables``.
 
-    num_variables: int
+    Es también el formato del JSON de entrada::
+
+        {"num_variables": 3, "clausulas": [[1, 2, -3], [-1, 2, 3]]}
+
+    Pydantic se encarga de validar los tipos: que haya una lista de
+    cláusulas, que cada una tenga exactamente 3 literales y que todos sean
+    enteros. Solo falta comprobar a mano lo que depende de varios campos.
+    """
+
+    # strict: no convierte "1" ni 1.5 en enteros.
+    # forbid: da error si el JSON trae claves desconocidas (p. ej. erratas).
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    # Opcional: si no se indica, se deduce de las cláusulas.
+    num_variables: int | None = None
     clausulas: list[Clausula]
 
-    def __post_init__(self) -> None:
-        """Comprueba que la fórmula esté bien formada."""
+    @model_validator(mode="after")
+    def comprobar_literales(self) -> Formula3SAT:
+        """Completa ``num_variables`` y comprueba el rango de los literales."""
+        if self.num_variables is None:
+            self.num_variables = max(
+                (abs(lit) for c in self.clausulas for lit in c), default=0)
+
         for clausula in self.clausulas:
-            if len(clausula) != 3:
-                raise ValueError(
-                    f"La cláusula {clausula} no tiene 3 literales")
             for literal in clausula:
                 if literal == 0 or abs(literal) > self.num_variables:
                     raise ValueError(f"Literal fuera de rango: {literal}")
+        return self
 
     def __str__(self) -> str:
         """Devuelve la fórmula en formato legible, p. ej. (x1 ∨ ¬x2 ∨ x3)."""
@@ -102,16 +118,22 @@ class Formula3SAT:
         )
 
 
-@dataclass
-class InstanciaSubsetSum:
-    """Instancia de SUBSET-SUM.
+class InstanciaSubsetSum(BaseModel):
+    """Instancia de SUBSET-SUM; también es el formato del JSON de salida.
 
-    Los números se guardan con una etiqueta (``y1``, ``z1``, ``g1``...) para
-    poder ver de qué parte de la reducción sale cada uno.
+    ``numeros`` y ``etiquetas`` van en el mismo orden: la etiqueta i-ésima
+    (``y1``, ``z1``, ``g1``...) indica de qué parte de la reducción sale el
+    número i-ésimo.
     """
 
-    numeros: dict[str, int]
+    numeros: list[int]
     objetivo: int
+    etiquetas: list[str]
+
+    @property
+    def por_etiqueta(self) -> dict[str, int]:
+        """Devuelve los números indexados por su etiqueta."""
+        return dict(zip(self.etiquetas, self.numeros, strict=True))
 
 
 # ---------------------------------------------------------------------------
@@ -184,7 +206,11 @@ def reducir_3sat_a_subset_sum(formula: Formula3SAT) -> InstanciaSubsetSum:
     digitos_objetivo = [1] * n + [OBJETIVO_COLUMNA_CLAUSULA] * m
     objetivo = digitos_a_numero(digitos_objetivo)
 
-    return InstanciaSubsetSum(numeros=numeros, objetivo=objetivo)
+    return InstanciaSubsetSum(
+        numeros=list(numeros.values()),
+        objetivo=objetivo,
+        etiquetas=list(numeros.keys()),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -251,10 +277,11 @@ def resolver_3sat(formula: Formula3SAT) -> Asignacion | None:
 
 def resolver_subset_sum(instancia: InstanciaSubsetSum) -> list[str] | None:
     """Prueba todos los subconjuntos y devuelve uno que sume el objetivo."""
-    etiquetas = list(instancia.numeros)
+    numeros = instancia.por_etiqueta
+    etiquetas = instancia.etiquetas
     for tamano in range(len(etiquetas) + 1):
         for subconjunto in combinations(etiquetas, tamano):
-            suma = sum(instancia.numeros[e] for e in subconjunto)
+            suma = sum(numeros[e] for e in subconjunto)
             if suma == instancia.objetivo:
                 return list(subconjunto)
     return None
@@ -283,7 +310,7 @@ def mostrar_tabla(formula: Formula3SAT, instancia: InstanciaSubsetSum) -> None:
 
     print("     |" + "".join(c.rjust(ancho) for c in cabeceras))
     print("-" * (6 + ancho * (n + m)))
-    for etiqueta, numero in instancia.numeros.items():
+    for etiqueta, numero in instancia.por_etiqueta.items():
         print(fila(etiqueta, numero))
     print("-" * (6 + ancho * (n + m)))
     print(fila("t", instancia.objetivo))
@@ -306,7 +333,7 @@ def demostrar(formula: Formula3SAT) -> None:
         print(f"\n3-SAT: satisfacible con {texto}")
         # Dirección (=>): de la asignación sacamos el subconjunto.
         construido = asignacion_a_subconjunto(formula, asignacion)
-        suma = sum(instancia.numeros[e] for e in construido)
+        suma = sum(instancia.por_etiqueta[e] for e in construido)
         print(f"  Subconjunto construido: {construido}")
         print(f"  Suma = {suma}  (objetivo = {instancia.objetivo})")
 
@@ -325,46 +352,8 @@ def demostrar(formula: Formula3SAT) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Entrada y salida en JSON
+# Programa principal (entrada y salida en JSON)
 # ---------------------------------------------------------------------------
-
-def formula_desde_json(datos: dict) -> Formula3SAT:
-    """Construye una fórmula a partir del JSON de entrada.
-
-    Formato esperado (``num_variables`` es opcional; si falta se toma la
-    variable de mayor índice que aparezca)::
-
-        {
-          "num_variables": 3,
-          "clausulas": [[1, 2, -3], [-1, 2, 3]]
-        }
-    """
-    if "clausulas" not in datos:
-        raise ValueError('El JSON de entrada necesita la clave "clausulas"')
-
-    clausulas = []
-    for clausula in datos["clausulas"]:
-        if not all(isinstance(lit, int) for lit in clausula):
-            raise ValueError(f"Los literales deben ser enteros: {clausula}")
-        clausulas.append(tuple(clausula))
-
-    variable_mayor = max((abs(lit) for c in clausulas for lit in c), default=0)
-    num_variables = datos.get("num_variables", variable_mayor)
-    return Formula3SAT(num_variables=num_variables, clausulas=clausulas)
-
-
-def instancia_a_json(instancia: InstanciaSubsetSum) -> dict:
-    """Convierte la instancia de SUBSET-SUM en un diccionario para el JSON.
-
-    ``numeros`` y ``etiquetas`` van en el mismo orden: la etiqueta i-ésima
-    indica de qué parte de la reducción sale el número i-ésimo.
-    """
-    return {
-        "numeros": list(instancia.numeros.values()),
-        "objetivo": instancia.objetivo,
-        "etiquetas": list(instancia.numeros.keys()),
-    }
-
 
 def leer_argumentos() -> argparse.Namespace:
     """Define y lee los argumentos de la línea de comandos."""
@@ -389,10 +378,11 @@ def main() -> None:
     """Lee el JSON de 3-SAT, aplica la reducción y escribe el de SUBSET-SUM."""
     argumentos = leer_argumentos()
 
-    # 1. Leer la fórmula 3-SAT (JSONDecodeError es un tipo de ValueError).
+    # 1. Leer y validar la fórmula 3-SAT. Si el JSON es incorrecto, pydantic
+    #    lanza ValidationError, que es un tipo de ValueError.
     try:
-        datos = json.loads(argumentos.entrada.read_text(encoding="utf-8"))
-        formula = formula_desde_json(datos)
+        texto = argumentos.entrada.read_text(encoding="utf-8")
+        formula = Formula3SAT.model_validate_json(texto)
     except (OSError, ValueError) as error:
         sys.exit(f"Error al leer {argumentos.entrada}: {error}")
 
@@ -400,7 +390,7 @@ def main() -> None:
     instancia = reducir_3sat_a_subset_sum(formula)
 
     # 3. Escribir la instancia de SUBSET-SUM.
-    texto_json = json.dumps(instancia_a_json(instancia), indent=2)
+    texto_json = instancia.model_dump_json(indent=2)
     if argumentos.salida is None:
         print(texto_json)
     else:
